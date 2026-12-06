@@ -125,7 +125,7 @@ hr{border:0;border-top:1px solid var(--line);margin:12px 0}
 <script>
 (()=>{
 'use strict';
-const APP_VERSION='2026-11-22b';
+const APP_VERSION='2026-12-06a';
 
 /* ================= Plano ================= */
 const START='2026-11-23';            // primeira segunda-feira do plano
@@ -497,7 +497,7 @@ function vHoje(){
  h+=backupBanner();
  return h;
 }
-function backupBanner(){const lb=S.cfg.lastBackup;const n=Object.keys(S.w).length+Object.keys(S.sess).length;if(n<3)return '';if(lb&&daysBetween(lb,today())<7)return '';return `<div class="note info">💾 Faça a cópia de segurança da semana (manda para o WhatsApp do Fernando).<br><button class="btn sm pri" style="margin-top:8px" data-act="backup">Fazer cópia agora</button></div>`}
+function backupBanner(){if(syncCfg().token&&!syncCfg().err)return '';const lb=S.cfg.lastBackup;const n=Object.keys(S.w).length+Object.keys(S.sess).length;if(n<3)return '';if(lb&&daysBetween(lb,today())<7)return '';return `<div class="note info">💾 Faça a cópia de segurança da semana (manda para o WhatsApp do Fernando).<br><button class="btn sm pri" style="margin-top:8px" data-act="backup">Fazer cópia agora</button></div>`}
 function eatenSummary(d){const rec=dayRec(d);let k=0,p=0,n=0;Object.values(rec.meals||{}).forEach(c=>{if(c.skip)return;k+=c.kcal;p+=c.p;n++});const pt=planTotals(S.cfg.level);return n?`${f0(k)} de ${f0(pt.kcal)} kcal`:`meta ${f0(pt.kcal)} kcal`}
 
 /* ---------- treino ---------- */
@@ -680,6 +680,7 @@ function vAjustes(){
  h+=`<div class="card"><h2>👤 Dados</h2><div class="row"><label style="flex:1"><span class="tiny">Peso (kg)</span><input type="number" inputmode="decimal" data-prof="peso" value="${c.profile.peso??''}"></label><label style="flex:1"><span class="tiny">Altura (cm)</span><input type="number" data-prof="altura" value="${c.profile.altura??''}"></label><label style="flex:1"><span class="tiny">Idade</span><input type="number" data-prof="idade" value="${c.profile.idade??''}"></label></div>
  <label class="f">Data da cirurgia</label><input type="date" id="surg" value="${c.surgery||''}">
  <label class="f">Nível da dieta (o app ajusta sozinho)</label><div class="row"><button class="btn sm ghost" data-act="lv" data-d="-1">−</button><b style="font-size:20px">${c.level}</b><button class="btn sm ghost" data-act="lv" data-d="1">+</button><span class="small muted">${f0(planTotals(c.level).kcal)} kcal</span></div></div>`;
+ h+=syncCard();
  h+=`<div class="card"><h2>💾 Cópia de segurança</h2><div class="small muted">Os dados ficam só neste celular. Faça uma cópia toda semana e mande para o Fernando.</div><div class="row wrapf" style="margin-top:8px"><button class="btn pri" data-act="backup">Fazer cópia</button><button class="btn ghost" data-act="import">Restaurar cópia</button></div>
  <button class="btn ghost block" style="margin-top:8px" data-act="report">Enviar resumo da semana no WhatsApp</button>
  <div class="tiny muted" style="margin-top:10px">Versão ${APP_VERSION}</div></div>`;
@@ -763,6 +764,10 @@ document.addEventListener('click',async e=>{
  if(a==='copytopic'){try{await navigator.clipboard.writeText(S.cfg.ntfy.topic);toast('Copiado')}catch(e){toast(S.cfg.ntfy.topic)}return}
  if(a==='remon'){const k=b.dataset.k;S.cfg.rem.on[k]=!S.cfg.rem.on[k];await saveCfg();render();return}
  if(a==='lv'){S.cfg.level=Math.max(0,Math.min(MAXLV,S.cfg.level+ +b.dataset.d));S.cfg.levelLog.push({date:t,to:S.cfg.level,why:'Ajuste manual.'});await saveCfg();render();return}
+ if(a==='syncon'){const p=lsg('syncPend','');if(p){lss('syncToken',p);lss('syncPend','');lss('syncErr','')}closeModal();toast('Enviando…');await doSync(true);render();return}
+ if(a==='synctok'){const raw=($('#synctok').value||'').trim();const v=(raw.match(/github_pat_[A-Za-z0-9_]+/)||raw.match(/ativar=([^&\s]+)/)||[raw])[0].replace(/^ativar=/,'');if(v.length<20){toast('Código incompleto');return}lss('syncToken',v);lss('syncErr','');toast('Enviando…');await doSync(true);render();return}
+ if(a==='syncnow'){toast('Enviando…');await doSync(true);render();return}
+ if(a==='syncoff'){lss('syncToken','');render();toast('Envio desativado');return}
  if(a==='backup'){doBackup();return}
  if(a==='import'){$('#importInput').click();return}
  if(a==='report'){const txt=weekReport();try{if(navigator.share)await navigator.share({text:txt});else location.href='https://wa.me/?text='+encodeURIComponent(txt)}catch(err){}return}
@@ -770,16 +775,66 @@ document.addEventListener('click',async e=>{
 $('#photoInput').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{const d=await compressImage(f);const t=today();const wk=monday(t);const key=Object.keys(S.ph).filter(x=>monday(x)===wk).pop()||t;const r=S.ph[key]||{};r[S.photoPos]=d;S.ph[key]=r;await DB.put('ph:'+key,r);const n=['frente','lado','costas'].filter(p=>r[p]).length;toast(n===3?'Fotos da semana completas! 📸':'Foto salva ✓');if(n===3)confetti();render()}catch(err){toast('Não consegui abrir a foto')}};
 $('#importInput').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)doImport(f)};
 
+/* ---------- envio automático para o GitHub privado do Fernando (token fica só neste celular) ---------- */
+const SYNC_REPO_DEF='fernandocesarfm1989/dados-familia', SYNC_DIR='pai';
+const lsg=(k,d)=>{try{const v=localStorage.getItem('sp_'+k);return v==null?d:v}catch(e){return d}};
+const lss=(k,v)=>{try{localStorage.setItem('sp_'+k,v)}catch(e){}};
+const syncCfg=()=>({repo:lsg('syncRepo',SYNC_REPO_DEF),token:lsg('syncToken',''),last:lsg('syncLast',''),err:lsg('syncErr','')});
+let syncTimer=null,syncing=false,syncAgain=false;
+function scheduleSync(){if(!syncCfg().token)return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>doSync(false),8000)}
+function b64utf8(str){const bytes=new TextEncoder().encode(str);let bin='';for(let i=0;i<bytes.length;i+=0x8000)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));return btoa(bin)}
+function phFp(d){return d.length+':'+d.slice(-40)}
+async function ghPut(c,path,b64,msg){
+ const url='https://api.github.com/repos/'+c.repo+'/contents/'+path,h={Authorization:'Bearer '+c.token,Accept:'application/vnd.github+json'};
+ let sha;const g=await fetch(url+'?t='+Date.now(),{headers:h,cache:'no-store'});
+ if(g.ok)sha=(await g.json()).sha;else if(g.status!==404)throw new Error(g.status===401?'código inválido ou vencido':g.status===403?'código sem permissão de gravar':'erro '+g.status);
+ const r=await fetch(url,{method:'PUT',headers:{...h,'Content-Type':'application/json'},body:JSON.stringify({message:msg,content:b64,...(sha?{sha}:{})})});
+ if(!r.ok)throw new Error(r.status===404?'repositório não encontrado ou código sem acesso a ele':r.status===409?'conflito, tente de novo':'erro '+r.status);
+}
+async function doSync(loud){
+ const c=syncCfg();if(!c.token||!S.cfg){if(loud)toast('Envio ainda não ativado');return false}
+ if(syncing){syncAgain=true;return false}syncing=true;
+ try{
+  // fotos: um arquivo por foto, só as novas ou trocadas
+  let sent={};try{sent=JSON.parse(lsg('syncPh','{}'))}catch(e){}
+  const idx={};
+  for(const [date,r] of Object.entries(S.ph).sort()){for(const pos of ['frente','lado','costas']){const d=r&&r[pos];if(!d||!d.startsWith('data:image'))continue;
+   const path=`${SYNC_DIR}/fotos/${date}-${pos}.jpg`;(idx[date]=idx[date]||[]).push(pos);
+   const fp=phFp(d);if(sent[path]===fp)continue;
+   await ghPut(c,path,d.slice(d.indexOf(',')+1),`Foto ${pos} ${date}`);sent[path]=fp;lss('syncPh',JSON.stringify(sent))}}
+  const cfg={...S.cfg};delete cfg.ntfy;
+  const body=JSON.stringify({app:'strong-peggles',v:APP_VERSION,syncedAt:new Date().toISOString(),cfg,sess:S.sess,w:S.w,d:S.d,fotos:idx},null,1);
+  await ghPut(c,`${SYNC_DIR}/strong-peggles.json`,b64utf8(body),'Dados do pai '+today());
+  lss('syncLast',new Date().toISOString());lss('syncErr','');if(loud)toast('Enviado para o Fernando ✓');return true
+ }catch(e){lss('syncErr',e.message||'sem internet');if(loud)toast('Não enviou: '+(e.message||'sem internet'));return false}
+ finally{syncing=false;if(syncAgain){syncAgain=false;scheduleSync()}if(S.tab==='ajustes'&&!S.draft)render()}
+}
+{const _p=DB.put.bind(DB),_d=DB.del.bind(DB);DB.put=(k,v)=>_p(k,v).then(x=>{scheduleSync();return x});DB.del=k=>_d(k).then(x=>{scheduleSync();return x})}
+function readActivationLink(){const m=/[#&]ativar=([^&]+)/.exec(location.hash);if(!m)return;lss('syncPend',decodeURIComponent(m[1]));try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
+function askActivation(){const p=lsg('syncPend','');if(!p)return;
+ showModal(`<h2>📤 Enviar seus dados para o Fernando</h2><div class="small">Assim o Fernando acompanha seus treinos, pesagens e fotos sem você precisar fazer nada. Depois de ativar, o app envia sozinho sempre que você salvar algo.</div><button class="btn pri block" style="margin-top:14px;font-size:20px;padding:16px" data-act="syncon">Ativar envio</button><button class="btn ghost block" style="margin-top:8px" data-act="close">Agora não</button>`)}
+function syncCard(){const c=syncCfg();let h=`<div class="card"><h2>📤 Enviar para o Fernando</h2>`;
+ if(c.token){h+=`<div class="note ${c.err?'bad':'ok'} small">${c.err?'Última tentativa falhou: '+esc(c.err)+'. O app tenta de novo na próxima vez que você salvar algo.':'Ativado ✓ O app envia sozinho seus treinos, pesagens e fotos.'}</div>
+  <div class="tiny muted" style="margin-top:6px">Último envio: ${c.last?new Date(c.last).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'ainda nenhum'}</div>
+  <div class="row wrapf" style="margin-top:8px"><button class="btn pri" data-act="syncnow">Enviar agora</button><button class="btn ghost sm" data-act="syncoff">Desativar</button></div>`}
+ else if(lsg('syncPend','')){h+=`<div class="small">O código do Fernando já chegou. Toque para ativar:</div><button class="btn pri block" style="margin-top:8px" data-act="syncon">Ativar envio</button>`}
+ else{h+=`<div class="small muted">Abra o link que o Fernando mandou no WhatsApp e toque em <b>Ativar envio</b>. Ou cole aqui o código que ele mandou:</div>
+  <input id="synctok" placeholder="Cole o código aqui" autocomplete="off" style="margin-top:8px"><button class="btn pri block" style="margin-top:8px" data-act="synctok">Ativar envio</button>`}
+ return h+`</div>`}
+
 /* ---------- PWA ---------- */
 if('serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{});
  fetch('version.json',{cache:'no-store'}).then(r=>r.json()).then(o=>{if(o.v&&o.v!==APP_VERSION&&!sessionStorage.getItem('upd'+o.v)){sessionStorage.setItem('upd'+o.v,1);navigator.serviceWorker.getRegistration().then(r=>r&&r.update()).finally(()=>setTimeout(()=>location.reload(),600))}}).catch(()=>{})}
 
 (async()=>{
+ readActivationLink();
  await load();
  S.weekMsgs=evaluateWeeks();
  if(location.hash==='#treino')S.tab='treino';
  render();
  scheduleReminders(false);
+ askActivation();
+ if(syncCfg().token)scheduleSync();
  setInterval(()=>scheduleReminders(false),3600e3);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){scheduleReminders(false);if(!S.draft)render()}});
 })();
